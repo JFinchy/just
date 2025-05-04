@@ -1,0 +1,37 @@
+# Project Rules and Patterns
+
+## Code Organization
+- Use ESM modules exclusively
+- Keep files focused and single-responsibility
+- Maintain clear separation between systems
+- Document complex patterns with comments
+
+## Testing Patterns
+- Tests should be self-contained
+- Use descriptive test names
+- Follow AAA pattern (Arrange, Act, Assert)
+- Keep tests simple and focused
+
+## Development Workflow
+- Build incrementally
+- Test each component thoroughly
+- Document implementation decisions
+- Keep educational value in mind
+
+## Project Preferences
+- Favor clarity over cleverness
+- Document complex implementations
+- Use modern JavaScript features
+- Maintain clean code practices
+
+## Implementation Guidelines
+- Start with core functionality
+- Add features incrementally
+- Document learning points
+- Keep code educational and clear
+
+## File Structure
+- Organize by feature/system
+- Keep related files together
+- Use clear naming conventions
+- Maintain consistent structure 

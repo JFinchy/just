@@ -1,0 +1,25 @@
+{
+  "name": "just",
+  "version": "0.1.0",
+  "description": "A custom test runner for educational purposes",
+  "type": "module",
+  "main": "src/index.mjs",
+  "bin": {
+    "just": "src/cli.mjs"
+  },
+  "scripts": {
+    "test": "node src/cli.mjs",
+    "start": "node src/cli.mjs"
+  },
+  "dependencies": {
+    "jest-haste-map": "^29.7.0"
+  },
+  "keywords": [
+    "testing",
+    "test-runner",
+    "jest",
+    "education"
+  ],
+  "author": "",
+  "license": "MIT"
+} 

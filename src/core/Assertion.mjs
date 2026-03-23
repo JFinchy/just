@@ -10,10 +10,43 @@
  * 🎯 Core Philosophy: "Clear feedback leads to better code"
  * Every assertion should tell you EXACTLY what went wrong and how to fix it!
  */
+
+import { hasCustomMatcher, executeCustomMatcher } from './CustomMatchers.mjs';
+
 export class Assertion {
   constructor(value) {
     // 🎭 The "performance" we're about to review
     this.value = value;
+    
+    // 🎨 Set up Proxy to handle custom matchers dynamically
+    return new Proxy(this, {
+      get(target, prop, receiver) {
+        // 🔍 Check if it's a built-in method first
+        if (prop in target || typeof prop !== 'string') {
+          return Reflect.get(target, prop, receiver);
+        }
+        
+        // 🎭 Check if it's a custom matcher
+        if (hasCustomMatcher(prop)) {
+          return function(...args) {
+            const result = executeCustomMatcher(prop, target.value, false, ...args);
+            
+            // 🎪 Handle the result
+            if (!result.pass) {
+              const message = typeof result.message === 'function' 
+                ? result.message() 
+                : result.message;
+              throw new Error(message);
+            }
+            
+            return target; // Allow chaining
+          };
+        }
+        
+        // 🚫 Unknown property
+        throw new Error(`Unknown assertion method: ${prop}`);
+      }
+    });
   }
 
   /**
@@ -325,30 +358,20 @@ export class Assertion {
   }
 
   /**
-   * 💥 rejects() - "Does this promise deliver bad news?"
+   * 💥 rejects - "Does this promise deliver bad news?"
    * 
    * 🧠 Mental Model: Like expecting a pizza delivery to fail
-   * Tests that a promise rejects (fails) with an optional expected error
+   * Returns a special assertion for checking promise rejections
    * 
    * 💡 Use When: Testing error handling in async operations
-   * 🎯 Usage: await expect(badPromise).rejects.toBe(expectedError)
+   * 🎯 Usage: await expect(badPromise).rejects.toThrow('error message')
    */
-  async rejects(expected) {
+  get rejects() {
     if (!this.value || typeof this.value.then !== 'function') {
       throw new Error('rejects can only be used with promises');
     }
     
-    try {
-      await this.value;
-      // 😱 The promise resolved when we expected it to reject
-      throw new Error('Expected promise to reject, but it resolved');
-    } catch (error) {
-      // ✅ Good! The promise rejected as expected
-      // 🔍 If an expected error was provided, check it matches
-      if (expected !== undefined && error !== expected) {
-        throw new Error(`Expected promise to reject with ${expected}, but got ${error}`);
-      }
-    }
+    return new PromiseRejectionAssertion(this.value);
   }
 
   /**
@@ -365,6 +388,246 @@ export class Assertion {
     const negatedAssertion = new NegatedAssertion(this.value);
     return negatedAssertion;
   }
+
+  /**
+   * 🔢 toBeCloseTo() - Floating Point Comparison
+   * 
+   * 🧠 Mental Model: Like checking if two measurements are "close enough"
+   * Perfect for floating point numbers where exact equality is unreliable
+   * 
+   * 💡 Use When: Comparing numbers with decimal places
+   * 🎯 Learning: Floating point math is imprecise!
+   * 
+   * Examples:
+   * ✅ expect(0.1 + 0.2).toBeCloseTo(0.3)     // Avoids floating point errors
+   * ✅ expect(Math.PI).toBeCloseTo(3.14, 2)   // Within 2 decimal places
+   */
+  toBeCloseTo(expected, precision = 2) {
+    if (typeof this.value !== 'number' || typeof expected !== 'number') {
+      throw new Error(`Expected ${this.value} and ${expected} to be numbers`);
+    }
+    
+    const pass = Math.abs(this.value - expected) < Math.pow(10, -precision) / 2;
+    if (!pass) {
+      throw new Error(`Expected ${this.value} to be close to ${expected} (precision: ${precision})`);
+    }
+  }
+
+  /**
+   * 📏 toHaveLength() - Length/Size Check
+   * 
+   * 🧠 Mental Model: Like measuring how long something is
+   * Works with anything that has a .length property
+   * 
+   * 💡 Use When: Checking array sizes, string lengths, etc.
+   * 
+   * Examples:
+   * ✅ expect([1,2,3]).toHaveLength(3)
+   * ✅ expect("hello").toHaveLength(5)
+   */
+  toHaveLength(expected) {
+    if (this.value == null || typeof this.value.length !== 'number') {
+      throw new Error(`Expected ${this.value} to have a length property`);
+    }
+    
+    if (this.value.length !== expected) {
+      throw new Error(`Expected length ${expected}, but got ${this.value.length}`);
+    }
+  }
+
+  /**
+   * 🔑 toHaveProperty() - Object Property Check
+   * 
+   * 🧠 Mental Model: Like checking if a house has a specific room
+   * Can check for nested properties using dot notation
+   * 
+   * 💡 Use When: Verifying object structure
+   * 
+   * Examples:
+   * ✅ expect({name: 'John'}).toHaveProperty('name')
+   * ✅ expect({user: {age: 25}}).toHaveProperty('user.age', 25)
+   */
+  toHaveProperty(keyPath, value) {
+    if (this.value == null) {
+      throw new Error(`Expected ${this.value} to have property '${keyPath}'`);
+    }
+    
+    const keys = keyPath.split('.');
+    let current = this.value;
+    
+    for (const key of keys) {
+      if (current == null || !Object.prototype.hasOwnProperty.call(current, key)) {
+        throw new Error(`Expected ${JSON.stringify(this.value)} to have property '${keyPath}'`);
+      }
+      current = current[key];
+    }
+    
+    // If value is provided, check it matches
+    if (arguments.length > 1 && current !== value) {
+      throw new Error(`Expected property '${keyPath}' to be ${value}, but got ${current}`);
+    }
+  }
+
+  /**
+   * 🏗️ toBeInstanceOf() - Constructor/Class Check
+   * 
+   * 🧠 Mental Model: Like checking what type of vehicle something is
+   * Uses the instanceof operator to check constructor
+   * 
+   * 💡 Use When: Verifying object types, class instances
+   * 
+   * Examples:
+   * ✅ expect(new Date()).toBeInstanceOf(Date)
+   * ✅ expect([]).toBeInstanceOf(Array)
+   */
+  toBeInstanceOf(constructor) {
+    if (!(this.value instanceof constructor)) {
+      throw new Error(`Expected ${this.value} to be instance of ${constructor.name}`);
+    }
+  }
+
+  /**
+   * 🤷 toBeNaN() - Not a Number Check
+   * 
+   * 🧠 Mental Model: Like checking if a math calculation went wrong
+   * Uses Number.isNaN() for proper NaN detection
+   * 
+   * 💡 Use When: Verifying invalid number operations
+   * 🎯 Learning: NaN !== NaN, so you need special checking!
+   */
+  toBeNaN() {
+    if (!Number.isNaN(this.value)) {
+      throw new Error(`Expected ${this.value} to be NaN`);
+    }
+  }
+
+  /**
+   * ⬆️ toBeGreaterThanOrEqual() - Greater Than or Equal Check
+   * 
+   * 🧠 Mental Model: Like checking if you meet the minimum requirement
+   * 
+   * Examples:
+   * ✅ expect(5).toBeGreaterThanOrEqual(5)
+   * ✅ expect(10).toBeGreaterThanOrEqual(5)
+   */
+  toBeGreaterThanOrEqual(expected) {
+    if (this.value < expected) {
+      throw new Error(`Expected ${this.value} to be greater than or equal to ${expected}`);
+    }
+  }
+
+  /**
+   * ⬇️ toBeLessThanOrEqual() - Less Than or Equal Check
+   * 
+   * 🧠 Mental Model: Like checking if you're under the speed limit
+   * 
+   * Examples:
+   * ✅ expect(5).toBeLessThanOrEqual(5)
+   * ✅ expect(3).toBeLessThanOrEqual(5)
+   */
+  toBeLessThanOrEqual(expected) {
+    if (this.value > expected) {
+      throw new Error(`Expected ${this.value} to be less than or equal to ${expected}`);
+    }
+  }
+
+  /**
+   * 🔒 toStrictEqual() - Stricter Deep Equality
+   * 
+   * 🧠 Mental Model: Like toEqual but more picky about types
+   * Checks for strict equality including property types
+   * 
+   * 💡 Use When: You want very strict object comparison
+   * 
+   * Examples:
+   * ❌ expect({a: undefined}).toStrictEqual({})  // undefined vs missing
+   * ✅ expect({a: 1}).toStrictEqual({a: 1})
+   */
+  toStrictEqual(expected) {
+    if (!this._strictEqual(this.value, expected)) {
+      throw new Error(`Expected ${JSON.stringify(this.value)} to strictly equal ${JSON.stringify(expected)}`);
+    }
+  }
+
+  /**
+   * 🔍 Helper for strict equality checking
+   */
+  _strictEqual(a, b) {
+    if (a === b) return true;
+    if (a == null || b == null) return a === b;
+    if (typeof a !== typeof b) return false;
+    
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    
+    if (Array.isArray(a)) {
+      if (a.length !== b.length) return false;
+      return a.every((item, index) => this._strictEqual(item, b[index]));
+    }
+    
+    if (typeof a === 'object') {
+      const aKeys = Object.keys(a);
+      const bKeys = Object.keys(b);
+      
+      if (aKeys.length !== bKeys.length) return false;
+      return aKeys.every(key => this._strictEqual(a[key], b[key]));
+    }
+    
+    return false;
+  }
+
+  /**
+   * 📞 toHaveBeenLastCalledWith() - "What was the last thing they said?"
+   * 
+   * �� Mental Model: Like checking the most recent voicemail message
+   * Verifies that the last call to a mock function had specific arguments
+   * 
+   * 💡 Use When: You care about the final call in a sequence
+   */
+  toHaveBeenLastCalledWith(...args) {
+    if (!this.value || !this.value.mock) {
+      throw new Error('toHaveBeenLastCalledWith can only be used with mock functions');
+    }
+    
+    if (this.value.mock.calls.length === 0) {
+      throw new Error('Expected function to have been called');
+    }
+    
+    const lastCall = this.value.mock.calls[this.value.mock.calls.length - 1];
+    const lastArgs = lastCall.args;
+    
+    if (lastArgs.length !== args.length || !lastArgs.every((arg, index) => arg === args[index])) {
+      throw new Error(`Expected last call to be with ${JSON.stringify(args)}, but was called with ${JSON.stringify(lastArgs)}`);
+    }
+  }
+
+  /**
+   * 🔢 toHaveBeenNthCalledWith() - "What did they say on call number N?"
+   * 
+   * 🧠 Mental Model: Like checking a specific voicemail by number
+   * Verifies that the Nth call (1-indexed) had specific arguments
+   * 
+   * 💡 Use When: You need to check a specific call in a sequence
+   */
+  toHaveBeenNthCalledWith(nthCall, ...args) {
+    if (!this.value || !this.value.mock) {
+      throw new Error('toHaveBeenNthCalledWith can only be used with mock functions');
+    }
+    
+    if (nthCall < 1) {
+      throw new Error('nth call index must be greater than 0');
+    }
+    
+    if (this.value.mock.calls.length < nthCall) {
+      throw new Error(`Expected function to have been called at least ${nthCall} times, but was called ${this.value.mock.calls.length} times`);
+    }
+    
+    const call = this.value.mock.calls[nthCall - 1]; // Convert to 0-indexed
+    const callArgs = call.args;
+    
+    if (callArgs.length !== args.length || !callArgs.every((arg, index) => arg === args[index])) {
+      throw new Error(`Expected call ${nthCall} to be with ${JSON.stringify(args)}, but was called with ${JSON.stringify(callArgs)}`);
+    }
+  }
 }
 
 /**
@@ -379,6 +642,36 @@ export class Assertion {
 class NegatedAssertion {
   constructor(value) {
     this.value = value;
+    
+    // 🎨 Set up Proxy to handle custom matchers dynamically
+    return new Proxy(this, {
+      get(target, prop, receiver) {
+        // 🔍 Check if it's a built-in method first
+        if (prop in target || typeof prop !== 'string') {
+          return Reflect.get(target, prop, receiver);
+        }
+        
+        // 🎭 Check if it's a custom matcher
+        if (hasCustomMatcher(prop)) {
+          return function(...args) {
+            const result = executeCustomMatcher(prop, target.value, true, ...args);
+            
+            // 🎪 Handle the negated result
+            if (result.pass) {
+              const message = typeof result.message === 'function' 
+                ? result.message() 
+                : result.message;
+              throw new Error(message);
+            }
+            
+            return target; // Allow chaining
+          };
+        }
+        
+        // 🚫 Unknown property
+        throw new Error(`Unknown negated assertion method: ${prop}`);
+      }
+    });
   }
 
   // 🙃 Flipped version of toBe - passes when values are DIFFERENT
@@ -424,4 +717,218 @@ class NegatedAssertion {
   // 🎭 Aliases for Jest compatibility
   toHaveBeenCalled() { return this.toBeCalled(); }
   toHaveBeenCalledWith(...args) { return this.toBeCalledWith(...args); }
+
+  // 🔢 Negated toBeCloseTo
+  toBeCloseTo(expected, precision = 2) {
+    if (typeof this.value !== 'number' || typeof expected !== 'number') {
+      throw new Error(`Expected ${this.value} and ${expected} to be numbers`);
+    }
+    
+    const pass = Math.abs(this.value - expected) < Math.pow(10, -precision) / 2;
+    if (pass) {
+      throw new Error(`Expected ${this.value} not to be close to ${expected} (precision: ${precision})`);
+    }
+  }
+
+  // 📏 Negated toHaveLength
+  toHaveLength(expected) {
+    if (this.value == null || typeof this.value.length !== 'number') {
+      throw new Error(`Expected ${this.value} to have a length property`);
+    }
+    
+    if (this.value.length === expected) {
+      throw new Error(`Expected length not to be ${expected}, but got ${this.value.length}`);
+    }
+  }
+
+  // 🔑 Negated toHaveProperty
+  toHaveProperty(keyPath, value) {
+    if (this.value == null) {
+      return; // null/undefined doesn't have the property, so negation passes
+    }
+    
+    const keys = keyPath.split('.');
+    let current = this.value;
+    
+    for (const key of keys) {
+      if (current == null || !Object.prototype.hasOwnProperty.call(current, key)) {
+        return; // Property doesn't exist, so negation passes
+      }
+      current = current[key];
+    }
+    
+    // If we get here, property exists
+    if (arguments.length === 1) {
+      throw new Error(`Expected ${JSON.stringify(this.value)} not to have property '${keyPath}'`);
+    }
+    
+    // If value is provided and matches, fail
+    if (current === value) {
+      throw new Error(`Expected property '${keyPath}' not to be ${value}`);
+    }
+  }
+
+  // 🏗️ Negated toBeInstanceOf
+  toBeInstanceOf(constructor) {
+    if (this.value instanceof constructor) {
+      throw new Error(`Expected ${this.value} not to be instance of ${constructor.name}`);
+    }
+  }
+
+  // 🤷 Negated toBeNaN
+  toBeNaN() {
+    if (Number.isNaN(this.value)) {
+      throw new Error(`Expected ${this.value} not to be NaN`);
+    }
+  }
+
+  // ⬆️ Negated toBeGreaterThanOrEqual
+  toBeGreaterThanOrEqual(expected) {
+    if (this.value >= expected) {
+      throw new Error(`Expected ${this.value} not to be greater than or equal to ${expected}`);
+    }
+  }
+
+  // ⬇️ Negated toBeLessThanOrEqual
+  toBeLessThanOrEqual(expected) {
+    if (this.value <= expected) {
+      throw new Error(`Expected ${this.value} not to be less than or equal to ${expected}`);
+    }
+  }
+
+  // 🔒 Negated toStrictEqual
+  toStrictEqual(expected) {
+    // Reuse the main assertion's helper method
+    const mainAssertion = new Assertion(this.value);
+    if (mainAssertion._strictEqual(this.value, expected)) {
+      throw new Error(`Expected ${JSON.stringify(this.value)} not to strictly equal ${JSON.stringify(expected)}`);
+    }
+  }
+
+  // 🎭 Aliases for Jest compatibility
+  toHaveBeenCalled() { return this.toBeCalled(); }
+  toHaveBeenCalledWith(...args) { return this.toBeCalledWith(...args); }
+
+  // 🔢 Negated toHaveBeenLastCalledWith
+  toHaveBeenLastCalledWith(...args) {
+    if (!this.value || !this.value.mock) {
+      throw new Error('toHaveBeenLastCalledWith can only be used with mock functions');
+    }
+    
+    if (this.value.mock.calls.length === 0) {
+      return; // No calls means it wasn't called with anything, so negation passes
+    }
+    
+    const lastCall = this.value.mock.calls[this.value.mock.calls.length - 1];
+    const lastArgs = lastCall.args;
+    
+    if (lastArgs.length === args.length && lastArgs.every((arg, index) => arg === args[index])) {
+      throw new Error(`Expected last call not to be with ${JSON.stringify(args)}`);
+    }
+  }
+
+  // 🔢 Negated toHaveBeenNthCalledWith
+  toHaveBeenNthCalledWith(nthCall, ...args) {
+    if (!this.value || !this.value.mock) {
+      throw new Error('toHaveBeenNthCalledWith can only be used with mock functions');
+    }
+    
+    if (nthCall < 1) {
+      throw new Error('nth call index must be greater than 0');
+    }
+    
+    if (this.value.mock.calls.length < nthCall) {
+      return; // Not enough calls means this specific call didn't happen, so negation passes
+    }
+    
+    const call = this.value.mock.calls[nthCall - 1]; // Convert to 0-indexed
+    const callArgs = call.args;
+    
+    if (callArgs.length === args.length && callArgs.every((arg, index) => arg === args[index])) {
+      throw new Error(`Expected call ${nthCall} not to be with ${JSON.stringify(args)}`);
+    }
+  }
+}
+
+/**
+ * 💥 PromiseRejectionAssertion - Promise Rejection Tester
+ * 
+ * 🧠 Mental Model: Like a specialist critic who only reviews failures
+ * Specifically designed to test that promises reject with specific errors
+ * 
+ * 🎯 Usage: await expect(badPromise).rejects.toThrow('error message')
+ */
+class PromiseRejectionAssertion {
+  constructor(promise) {
+    this.promise = promise;
+  }
+
+  /**
+   * 💥 toThrow() - Check that promise rejects with specific error
+   */
+  async toThrow(expectedMessage) {
+    try {
+      await this.promise;
+      throw new Error('Expected promise to reject, but it resolved');
+    } catch (error) {
+      if (expectedMessage !== undefined) {
+        if (typeof expectedMessage === 'string') {
+          if (!error.message.includes(expectedMessage)) {
+            throw new Error(`Expected promise to reject with message containing "${expectedMessage}", but got "${error.message}"`);
+          }
+        } else if (expectedMessage instanceof RegExp) {
+          if (!expectedMessage.test(error.message)) {
+            throw new Error(`Expected promise to reject with message matching ${expectedMessage}, but got "${error.message}"`);
+          }
+        } else if (typeof expectedMessage === 'function') {
+          if (!(error instanceof expectedMessage)) {
+            throw new Error(`Expected promise to reject with ${expectedMessage.name}, but got ${error.constructor.name}`);
+          }
+        }
+      }
+      // Promise rejected as expected
+    }
+  }
+
+  /**
+   * 🎯 toBe() - Check that promise rejects with exact error
+   */
+  async toBe(expectedError) {
+    try {
+      await this.promise;
+      throw new Error('Expected promise to reject, but it resolved');
+    } catch (error) {
+      if (error !== expectedError) {
+        throw new Error(`Expected promise to reject with ${expectedError}, but got ${error}`);
+      }
+    }
+  }
+
+  /**
+   * 🔄 toEqual() - Check that promise rejects with structurally equal error
+   */
+  async toEqual(expectedError) {
+    try {
+      await this.promise;
+      throw new Error('Expected promise to reject, but it resolved');
+    } catch (error) {
+      if (JSON.stringify(error) !== JSON.stringify(expectedError)) {
+        throw new Error(`Expected promise to reject with ${JSON.stringify(expectedError)}, but got ${JSON.stringify(error)}`);
+      }
+    }
+  }
+
+  /**
+   * 🏗️ toBeInstanceOf() - Check that promise rejects with specific error type
+   */
+  async toBeInstanceOf(expectedErrorClass) {
+    try {
+      await this.promise;
+      throw new Error('Expected promise to reject, but it resolved');
+    } catch (error) {
+      if (!(error instanceof expectedErrorClass)) {
+        throw new Error(`Expected promise to reject with ${expectedErrorClass.name}, but got ${error.constructor.name}`);
+      }
+    }
+  }
 } 

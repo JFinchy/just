@@ -5,20 +5,25 @@
   "type": "module",
   "main": "src/index.mjs",
   "bin": {
-    "just": "src/cli.mjs"
+    "just": "src/cli.mjs",
+    "just-concurrent": "src/cli/concurrent.mjs"
   },
   "scripts": {
     "test": "node src/cli.mjs",
+    "test:concurrent": "node src/cli/concurrent.mjs",
     "start": "node src/cli.mjs"
   },
   "dependencies": {
-    "jest-haste-map": "^29.7.0"
+    "jest-haste-map": "^29.7.0",
+    "glob": "^10.3.0"
   },
   "keywords": [
     "testing",
     "test-runner",
     "jest",
-    "education"
+    "education",
+    "concurrent",
+    "parallel"
   ],
   "author": "",
   "license": "MIT"

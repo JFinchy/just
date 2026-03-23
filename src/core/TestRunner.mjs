@@ -10,6 +10,7 @@
  * 
  * 🔍 Learning Note: This is the "brain" of our test runner!
  */
+
 export class TestRunner {
   constructor() {
     // 📚 Our "script" - collection of all test suites to perform
@@ -35,9 +36,9 @@ export class TestRunner {
    * - We collect all the test definitions first
    * - Then execute them later in a controlled way
    */
-  describe(name, fn) {
-    // 📋 Add this scene to our master script
-    this.suites.push({ name, fn });
+  describe(name, fn, options = {}) {
+    // 📋 Add this scene to our master script with options
+    this.suites.push({ name, fn, ...options });
   }
 
   /**
@@ -49,15 +50,46 @@ export class TestRunner {
    * 🚨 Important: Must be called INSIDE a describe() block
    * (Can't have actors without a scene!)
    */
-  it(name, fn) {
+  it(name, fn, options = {}) {
     // 🚫 Safety check - make sure we're in a scene (describe block)
     if (!this.currentSuite) {
       throw new Error('Test case must be inside a test suite');
     }
     
-    // 📝 Add this performance to the current scene's actor list
+    // 📝 Add this performance to the current scene's actor list with options
     this.currentSuite.tests = this.currentSuite.tests || [];
-    this.currentSuite.tests.push({ name, fn });
+    this.currentSuite.tests.push({ name, fn, ...options });
+  }
+
+  // 🚫 Skip variants - "Sorry, this actor called in sick!"
+  skip(name, fn) {
+    if (this.currentSuite) {
+      // it.skip()
+      this.it(name, fn, { skip: true });
+    } else {
+      // describe.skip() 
+      this.describe(name, fn, { skip: true });
+    }
+  }
+
+  // ⭐ Only variants - "Only this actor/scene performs tonight!"
+  only(name, fn) {
+    if (this.currentSuite) {
+      // it.only()
+      this.it(name, fn, { only: true });
+    } else {
+      // describe.only()
+      this.describe(name, fn, { only: true });
+    }
+  }
+
+  // 📝 Todo variant - "This actor is still learning their lines"
+  todo(name) {
+    if (!this.currentSuite) {
+      throw new Error('Todo test must be inside a test suite');
+    }
+    this.currentSuite.tests = this.currentSuite.tests || [];
+    this.currentSuite.tests.push({ name, fn: null, todo: true });
   }
 
   /**
@@ -142,11 +174,37 @@ export class TestRunner {
    * 3. 📊 Write reviews (final reporting)
    */
   async run() {
+    // 📊 Initialize results structure
+    const results = {
+      suites: [],
+      summary: {
+        total: 0,
+        passed: 0,
+        failed: 0,
+        skipped: 0
+      }
+    };
+    
+    // Reset counters
+    this.total = 0;
+    this.passed = 0;
+    this.failed = 0;
+
     // 🎨 Set the stage with beautiful styling
     console.log('\n\x1b[1m🎭 Running Tests\x1b[0m\n');
 
+    // 🎯 Check if we have any "only" suites - if so, run only those
+    const onlySuites = this.suites.filter(suite => suite.only);
+    const suitesToRun = onlySuites.length > 0 ? onlySuites : this.suites;
+
     // 🎬 Main show loop - perform each scene
-    for (const suite of this.suites) {
+    for (const suite of suitesToRun) {
+      // 🚫 Skip this entire suite if marked as skip
+      if (suite.skip) {
+        console.log(`\x1b[33m⏭️  Skipping suite: ${suite.name}\x1b[0m`);
+        continue;
+      }
+
       // 🎯 Director focuses on this scene
       this.currentSuite = suite;
       this.currentSuite.tests = [];  // 📝 Fresh actor list for this scene
@@ -155,6 +213,22 @@ export class TestRunner {
       // which will call it() to register all the test actors
       // 💡 Learning: This is "lazy evaluation" - we define tests just-in-time!
       suite.fn();
+
+      // 📊 Initialize suite results
+      const suiteResult = {
+        name: suite.name,
+        tests: [],
+        stats: {
+          total: 0,
+          passed: 0,
+          failed: 0,
+          skipped: 0
+        }
+      };
+
+      // 🎯 Check if we have any "only" tests in this suite
+      const onlyTests = suite.tests.filter(test => test.only);
+      const testsToRun = onlyTests.length > 0 ? onlyTests : suite.tests;
 
       // 🎬 Announce the scene
       console.log(`\x1b[1m🎭 Running suite: ${suite.name}\x1b[0m`);
@@ -166,11 +240,45 @@ export class TestRunner {
       }
 
       // 👥 Time for each actor to perform
-      for (const test of suite.tests) {
+      for (const test of testsToRun) {
         this.currentTest = test;  // 🎯 Director focuses on this actor
+
+        // 📝 Handle todo tests - just announce them
+        if (test.todo) {
+          console.log(`  \x1b[36m📝 TODO: ${test.name}\x1b[0m`);
+          suiteResult.tests.push({
+            name: test.name,
+            status: 'todo',
+            duration: 0
+          });
+          suiteResult.stats.skipped++;
+          continue;
+        }
+
+        // 🚫 Skip this test if marked as skip
+        if (test.skip) {
+          console.log(`  \x1b[33m⏭️  Skipping test: ${test.name}\x1b[0m`);
+          suiteResult.tests.push({
+            name: test.name,
+            status: 'skipped',
+            duration: 0
+          });
+          suiteResult.stats.skipped++;
+          continue;
+        }
+
         this.total++;             // 📊 Count this performance
+        suiteResult.stats.total++;
 
         console.log(`  \x1b[1m🎯 Running test: ${test.name}\x1b[0m`);
+
+        const testStartTime = Date.now();
+        let testResult = {
+          name: test.name,
+          status: 'passed',
+          duration: 0,
+          error: null
+        };
 
         try {
           // 🎭 Actor gets ready (beforeEach)
@@ -184,13 +292,24 @@ export class TestRunner {
           
           // ✅ Great performance! 
           this.passed++;
+          suiteResult.stats.passed++;
+          testResult.status = 'passed';
           console.log('  \x1b[32m✅ Passed\x1b[0m');
 
         } catch (error) {
           // ❌ Something went wrong in the performance
           this.failed++;
+          suiteResult.stats.failed++;
+          testResult.status = 'failed';
+          testResult.error = {
+            message: error.message,
+            stack: error.stack
+          };
           console.log(`  \x1b[31m❌ Failed: ${error.message}\x1b[0m`);
         }
+
+        testResult.duration = Date.now() - testStartTime;
+        suiteResult.tests.push(testResult);
 
         // 🧹 Actor cleans up (afterEach) - happens regardless of success/failure
         if (suite.afterEach) {
@@ -205,8 +324,15 @@ export class TestRunner {
         await suite.afterAll();
       }
 
+      results.suites.push(suiteResult);
       console.log(''); // 📝 Visual separator between suites
     }
+
+    // 📊 Update final summary
+    results.summary.total = this.total;
+    results.summary.passed = this.passed;
+    results.summary.failed = this.failed;
+    results.summary.skipped = results.suites.reduce((sum, suite) => sum + suite.stats.skipped, 0);
 
     // 📊 Final reviews - how did our show go?
     console.log('\x1b[1m📊 Test Summary\x1b[0m');
@@ -215,11 +341,7 @@ export class TestRunner {
     console.log(`\x1b[31m❌ Failed: ${this.failed}\x1b[0m`);
     console.log('');
 
-    // 🚪 Exit with proper code for CI/CD systems
-    // 💡 Learning: Exit codes are how programs communicate success/failure
-    if (this.failed > 0) {
-      process.exit(1);  // 🚨 Non-zero = something failed
-    }
-    // 🎉 If we get here, all tests passed! (exit code 0 = success)
+    // 🎯 Return results for concurrent execution (don't exit here)
+    return results;
   }
 }

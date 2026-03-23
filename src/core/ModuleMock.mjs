@@ -1,6 +1,8 @@
 /**
  * Module mock registry for handling module mocks
  */
+import { globalMockRegistry } from './Mock.mjs';
+
 export class ModuleMock {
   constructor() {
     this.mocks = new Map();
@@ -48,11 +50,15 @@ export class ModuleMock {
   }
 
   /**
-   * Reset all mocks
+   * Reset all mocks (clears module mocks and all global mocks)
    */
   resetAllMocks() {
+    // Clear module mocks
     this.mocks.clear();
     this.moduleRegistry.clear();
+    
+    // Also reset all function mocks and spies
+    globalMockRegistry.resetAllMocks();
   }
 
   /**
@@ -65,22 +71,29 @@ export class ModuleMock {
   }
 
   /**
-   * Clear all mocks
+   * Clear all mocks (clears call history but keeps implementations)
    */
   clearAllMocks() {
+    // Clear module mocks
     this.mocks.clear();
     this.originalModules.clear();
     this.moduleRegistry.clear();
+    
+    // Also clear all function mock histories
+    globalMockRegistry.clearAllMocks();
   }
 
   /**
-   * Restore all mocks
+   * Restore all mocks (restores original implementations)
    */
   restoreAllMocks() {
     // For ESM modules, we'll just clear the mocks
     // as we can't easily restore the original modules
     this.mocks.clear();
     this.moduleRegistry.clear();
+    
+    // Also restore all function mocks and spies
+    globalMockRegistry.restoreAllMocks();
   }
 
   /**

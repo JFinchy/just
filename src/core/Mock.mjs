@@ -12,6 +12,111 @@
  */
 
 /**
+ * 🏛️ MockRegistry - The Central Registry
+ * 
+ * 🧠 Mental Model: Like a movie studio's talent agency that:
+ * - 📋 Keeps track of all actors (mocks) currently working
+ * - 🔄 Can reset all actors between scenes (clearAllMocks)
+ * - 🎭 Can replace actors completely (resetAllMocks)
+ * - 🏠 Can send everyone home (restoreAllMocks)
+ * 
+ * 💡 Learning: This is the "Registry Pattern" for managing global state!
+ */
+class MockRegistry {
+  constructor() {
+    // 📋 Registry of all active mocks
+    this.mocks = new Set();
+    // 🕵️ Registry of all active spies
+    this.spies = new Map(); // Map<object, Map<property, originalValue>>
+    // 📊 Global call order tracking
+    this.globalCallOrder = 0;
+  }
+
+  /**
+   * 📝 Register a new mock
+   */
+  registerMock(mock) {
+    this.mocks.add(mock);
+  }
+
+  /**
+   * 🗑️ Unregister a mock
+   */
+  unregisterMock(mock) {
+    this.mocks.delete(mock);
+  }
+
+  /**
+   * 🕵️ Register a spy
+   */
+  registerSpy(object, property, originalValue) {
+    if (!this.spies.has(object)) {
+      this.spies.set(object, new Map());
+    }
+    this.spies.get(object).set(property, originalValue);
+  }
+
+  /**
+   * 🧹 clearAllMocks() - Clear call history but keep implementations
+   * 
+   * 🧠 Mental Model: Like erasing the actors' memory of past performances
+   * but letting them keep their current roles and scripts
+   */
+  clearAllMocks() {
+    this.mocks.forEach(mock => mock.mockClear());
+    this.globalCallOrder = 0;
+  }
+
+  /**
+   * 🔄 resetAllMocks() - Reset to default state but keep registrations
+   * 
+   * 🧠 Mental Model: Like giving all actors amnesia and removing their scripts,
+   * but they're still available for new roles
+   */
+  resetAllMocks() {
+    this.mocks.forEach(mock => mock.mockReset());
+    this.globalCallOrder = 0;
+  }
+
+  /**
+   * 🏠 restoreAllMocks() - Restore original implementations
+   * 
+   * 🧠 Mental Model: Like sending all the replacement actors home
+   * and bringing back the original cast
+   */
+  restoreAllMocks() {
+    // Restore all spies
+    this.spies.forEach((properties, object) => {
+      properties.forEach((originalDescriptor, property) => {
+        // Use defineProperty to properly restore getters/setters/properties
+        Object.defineProperty(object, property, originalDescriptor);
+      });
+    });
+    
+    // Clear spy registry
+    this.spies.clear();
+    
+    // Clear mock registry (spies can't be "restored" after this)
+    this.mocks.clear();
+    
+    this.globalCallOrder = 0;
+  }
+
+  /**
+   * 🔢 Get next call order number
+   */
+  getNextCallOrder() {
+    return ++this.globalCallOrder;
+  }
+}
+
+// 🏛️ Global registry instance
+const mockRegistry = new MockRegistry();
+
+// Expose the mock registry globally for integration with jest functions
+globalThis.__mockRegistry = mockRegistry;
+
+/**
  * 🎪 Mock Class - The Versatile Actor
  * 
  * 🧠 Mental Model: Like a theater actor who can:
@@ -31,6 +136,9 @@ export class Mock {
     // 🏷️ The actor's stage name (useful for debugging)
     this.mockName = 'mock';
     
+    // 🎭 Queue of one-time implementations (for "once" methods)
+    this.onceImplementations = [];
+    
     // 📊 The actor's performance record - tracks everything!
     this.mock = {
       calls: [],              // 📞 Every time the function was called
@@ -40,6 +148,9 @@ export class Mock {
       lastCall: null,         // 📝 Most recent call (for convenience)
       getMockName: () => this.mockName  // 🏷️ Get the actor's name
     };
+
+    // 📋 Register this mock with the global registry
+    mockRegistry.registerMock(this);
   }
 
   /**
@@ -57,23 +168,39 @@ export class Mock {
   getMockFn() {
     // 🎬 The actual function that will be called
     const mockFn = (...args) => {
-      // 📹 Record this performance
-      const call = { args, timestamp: Date.now() };
+      // 📹 Record this performance with global call order
+      const callOrder = mockRegistry.getNextCallOrder();
+      const call = { 
+        args, 
+        timestamp: Date.now(),
+        callOrder  // 🔢 Global sequence number across all mocks
+      };
       this.mock.calls.push(call);
       this.mock.lastCall = call;
-      this.mock.invocationCallOrder.push(this.mock.calls.length);
+      this.mock.invocationCallOrder.push(callOrder);
 
       let result;
-      // 🎭 Follow the script if we have one
-      if (this.implementation) {
-        result = this.implementation(...args);
+      try {
+        // 🎭 Check for one-time implementations first
+        if (this.onceImplementations.length > 0) {
+          const onceImpl = this.onceImplementations.shift(); // Use and remove first one
+          result = onceImpl(...args);
+        } else if (this.implementation) {
+          // 🎬 Follow the main script if we have one
+          result = this.implementation(...args);
+        }
+        
+        // 📊 Record successful result
+        const mockResult = { type: 'return', value: result };
+        this.mock.results.push(mockResult);
+        
+        return result;
+      } catch (error) {
+        // 💥 Record if the performance failed
+        const mockResult = { type: 'throw', value: error };
+        this.mock.results.push(mockResult);
+        throw error;
       }
-      
-      // 📊 Record what happened
-      const mockResult = { type: 'return', value: result };
-      this.mock.results.push(mockResult);
-      
-      return result;
     };
 
     // 🎪 Give our actor superpowers! Add all the mock methods
@@ -85,6 +212,12 @@ export class Mock {
     mockFn.mockReturnValue = this.mockReturnValue.bind(this);        // 🎯 Fixed response
     mockFn.mockResolvedValue = this.mockResolvedValue.bind(this);    // ✅ Promise success
     mockFn.mockRejectedValue = this.mockRejectedValue.bind(this);    // ❌ Promise failure
+    
+    // 🎭 One-time methods
+    mockFn.mockImplementationOnce = this.mockImplementationOnce.bind(this);  // 🎭 One-time script
+    mockFn.mockReturnValueOnce = this.mockReturnValueOnce.bind(this);        // 🎯 One-time response
+    mockFn.mockResolvedValueOnce = this.mockResolvedValueOnce.bind(this);    // ✅ One-time success
+    mockFn.mockRejectedValueOnce = this.mockRejectedValueOnce.bind(this);    // ❌ One-time failure
     
     // 🏷️ Name management - fixed the binding issue!
     mockFn.mockName = (name) => {
@@ -123,6 +256,7 @@ export class Mock {
   mockReset() {
     this.mockClear();
     this.implementation = undefined;
+    this.onceImplementations = []; // Clear one-time implementations
     
     // 🔄 Create a completely fresh mock object
     this.mock = {
@@ -195,6 +329,55 @@ export class Mock {
   mockRejectedValue(value) {
     return this.mockImplementation(() => Promise.reject(value));
   }
+
+  /**
+   * 🎭 mockImplementationOnce() - One-Time Performance
+   * 
+   * 🧠 Mental Model: Like an understudy who performs just once
+   * This implementation will be used for the next call only, then discarded
+   * 
+   * 💡 Use When: You need different behavior for sequential calls
+   */
+  mockImplementationOnce(fn) {
+    this.onceImplementations.push(fn);
+    return this.getMockFn();
+  }
+
+  /**
+   * 🎯 mockReturnValueOnce() - Say One Line Once
+   * 
+   * 🧠 Mental Model: Like an actor who delivers one specific line, then forgets it
+   * This value will be returned for the next call only
+   * 
+   * 💡 Use When: Testing sequences with different return values
+   */
+  mockReturnValueOnce(value) {
+    return this.mockImplementationOnce(() => value);
+  }
+
+  /**
+   * ✅ mockResolvedValueOnce() - One-Time Good News
+   * 
+   * 🧠 Mental Model: Like a messenger who brings good news just once
+   * This resolved promise will be returned for the next call only
+   * 
+   * 💡 Use When: Testing async sequences with different outcomes
+   */
+  mockResolvedValueOnce(value) {
+    return this.mockImplementationOnce(() => Promise.resolve(value));
+  }
+
+  /**
+   * ❌ mockRejectedValueOnce() - One-Time Bad News
+   * 
+   * 🧠 Mental Model: Like a messenger who brings bad news just once
+   * This rejected promise will be returned for the next call only
+   * 
+   * 💡 Use When: Testing error recovery in async sequences
+   */
+  mockRejectedValueOnce(value) {
+    return this.mockImplementationOnce(() => Promise.reject(value));
+  }
 }
 
 /**
@@ -221,13 +404,26 @@ export function spyOn(object, methodName) {
     throw new Error(`Cannot spy on ${methodName} because it is not a function`);
   }
 
-  // 🎪 Create a spy that can act like the original
-  const mock = new Mock(originalMethod);
+  // 📋 Register this spy with the global registry for cleanup
+  mockRegistry.registerSpy(object, methodName, originalMethod);
+
+  // 🎪 Create a spy that can act like the original with proper context binding
+  const mock = new Mock(function(...args) {
+    return originalMethod.apply(this, args);
+  });
   const mockFn = mock.getMockFn();
   
   // 🎭 Special restoration ability - put the real actor back
   mockFn.mockRestore = () => {
     object[methodName] = originalMethod;
+    // 🗑️ Remove from spy registry since it's manually restored
+    const spyProps = mockRegistry.spies.get(object);
+    if (spyProps) {
+      spyProps.delete(methodName);
+      if (spyProps.size === 0) {
+        mockRegistry.spies.delete(object);
+      }
+    }
   };
 
   // 🔄 Replace the real actor with our spy
@@ -250,11 +446,23 @@ export function spyOn(object, methodName) {
  */
 export function spyOnProperty(object, propertyName) {
   // 🔍 Get the original safe's configuration
-  const descriptor = Object.getOwnPropertyDescriptor(object, propertyName);
+  let descriptor = Object.getOwnPropertyDescriptor(object, propertyName);
+  
+  // Check prototype chain if not found on the object itself
+  if (!descriptor) {
+    let proto = Object.getPrototypeOf(object);
+    while (proto && !descriptor) {
+      descriptor = Object.getOwnPropertyDescriptor(proto, propertyName);
+      proto = Object.getPrototypeOf(proto);
+    }
+  }
   
   if (!descriptor) {
     throw new Error(`Cannot spy on ${propertyName} because it does not exist`);
   }
+
+  // 📋 Register this property spy with the global registry
+  mockRegistry.registerSpy(object, propertyName, descriptor);
 
   // 📦 Remember the original lock mechanisms
   const originalGetter = descriptor.get;
@@ -264,9 +472,11 @@ export function spyOnProperty(object, propertyName) {
   const mock = new Mock();
   const mockFn = mock.getMockFn();
 
-  // 🔄 If there was a getter, make our spy use it
+  // 🔄 If there was a getter, make our spy use it with proper context
   if (originalGetter) {
-    mockFn.mockImplementation(originalGetter);
+    mockFn.mockImplementation(function() {
+      return originalGetter.apply(this, arguments);
+    });
   }
 
   // 🔒 Install our spy as the new lock mechanism
@@ -279,6 +489,14 @@ export function spyOnProperty(object, propertyName) {
   // 🎭 Restoration ability - put the original lock back
   mockFn.mockRestore = () => {
     Object.defineProperty(object, propertyName, descriptor);
+    // 🗑️ Remove from spy registry since it's manually restored
+    const spyProps = mockRegistry.spies.get(object);
+    if (spyProps) {
+      spyProps.delete(propertyName);
+      if (spyProps.size === 0) {
+        mockRegistry.spies.delete(object);
+      }
+    }
   };
 
   return mockFn;
@@ -453,4 +671,18 @@ export class MockTimers {
     // 🧹 Clear our fake timers
     this.timers.clear();
   }
-} 
+}
+
+// 🏛️ Export MockRegistry functionality for global mock management
+export const globalMockRegistry = {
+  clearAllMocks: () => mockRegistry.clearAllMocks(),
+  resetAllMocks: () => mockRegistry.resetAllMocks(), 
+  restoreAllMocks: () => mockRegistry.restoreAllMocks(),
+  getGlobalCallOrder: () => mockRegistry.globalCallOrder,
+  getMockCount: () => mockRegistry.mocks.size,
+  getSpyCount: () => {
+    let spyCount = 0;
+    mockRegistry.spies.forEach(props => spyCount += props.size);
+    return spyCount;
+  }
+}; 
